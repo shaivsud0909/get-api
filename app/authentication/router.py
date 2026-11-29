@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Cookie, Depends, Response
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
 from app.authentication.schema import UserLogin, UserSignup
-from app.authentication.service import login, signup_user
+from app.authentication.service import login, logout_session, refresh_session, signup_user
+from core.config import settings
 
 authentication_router = APIRouter()
 
@@ -30,10 +31,22 @@ async def signup(
 
 async def login_endpoint(
     request: UserLogin,
+    response: Response,
     db: Session = Depends(get_db),
 ):
-    return await login(request, db)
+    return await login(request, db, response)
 
 
-authentication_router.post("/signup")(signup)
-authentication_router.post("/login")(login_endpoint)
+async def refresh_token(
+    response: Response,
+    refresh_token: str | None = Cookie(
+        default=None,
+        alias=settings.REFRESH_TOKEN_COOKIE_NAME,
+    ),
+    db: Session = Depends(get_db),
+):
+    return await refresh_session(refresh_token, db, response)
+
+
+async def logout_token(response: Response):
+    return await logout_session(response)

@@ -1,9 +1,10 @@
-import axios, { AxiosError } from 'axios';
+import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { TOKEN_STORAGE_KEY } from '../constants';
 
 export const apiClient = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000',
   timeout: 15000,
+  withCredentials: true,
   headers: { 'Content-Type': 'application/json' },
 });
 
@@ -24,12 +25,48 @@ export function setUnauthorizedListener(listener: UnauthorizedListener | null) {
   onUnauthorized = listener;
 }
 
+type RetryConfig = InternalAxiosRequestConfig & { _refreshRetry?: boolean };
+let refreshPromise: Promise<string> | null = null;
+
 apiClient.interceptors.response.use(
   (response) => response,
-  (error: AxiosError) => {
-    if (error.response?.status === 401) {
+  async (error: AxiosError) => {
+    const originalConfig = error.config as RetryConfig | undefined;
+    const requestUrl = originalConfig?.url ?? '';
+    const isAuthRequest = ['/login', '/signup', '/refresh', '/logout'].includes(requestUrl);
+
+    if (
+      error.response?.status === 401
+      && originalConfig
+      && !originalConfig._refreshRetry
+      && !isAuthRequest
+    ) {
+      originalConfig._refreshRetry = true;
+
+      try {
+        if (!refreshPromise) {
+          refreshPromise = apiClient
+            .post<{ access_token: string }>('/refresh')
+            .then(({ data }) => {
+              localStorage.setItem(TOKEN_STORAGE_KEY, data.access_token);
+              return data.access_token;
+            })
+            .finally(() => {
+              refreshPromise = null;
+            });
+        }
+
+        const accessToken = await refreshPromise;
+        originalConfig.headers.Authorization = `Bearer ${accessToken}`;
+        return apiClient(originalConfig);
+      } catch {
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
+        onUnauthorized?.();
+      }
+    } else if (error.response?.status === 401) {
       onUnauthorized?.();
     }
+
     return Promise.reject(error);
   }
 );
