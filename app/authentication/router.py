@@ -1,15 +1,18 @@
-from fastapi import APIRouter, Cookie, Depends, Response
+from fastapi import APIRouter, Cookie, Depends, Request, Response
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
 from app.authentication.schema import UserLogin, UserSignup
 from app.authentication.service import login, logout_session, refresh_session, signup_user
 from core.config import settings
+from core.limiter import limiter
 
 authentication_router = APIRouter()
 
 
+@limiter.limit("5/minute")
 async def signup(
+    request: Request,
     data: UserSignup,
     db: Session = Depends(get_db),
 ):
@@ -29,15 +32,19 @@ async def signup(
     }
 
 
+@limiter.limit("5/minute")
 async def login_endpoint(
-    request: UserLogin,
+    request: Request,
+    data: UserLogin,
     response: Response,
     db: Session = Depends(get_db),
 ):
-    return await login(request, db, response)
+    return await login(data, db, response)
 
 
+@limiter.limit("10/minute")
 async def refresh_token(
+    request: Request,
     response: Response,
     refresh_token: str | None = Cookie(
         default=None,

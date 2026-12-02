@@ -1,19 +1,6 @@
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
-class Product(BaseModel):
-    id: int
-    name: str
-    price: float
-    original_price: float | None = None
-    stock: int
-    category: str
-    description: str | None = None
-    customisable: bool
-
-    model_config = ConfigDict(from_attributes=True)
-
-
 class ProductCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     price: float = Field(ge=0)
