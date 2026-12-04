@@ -24,7 +24,7 @@ app = FastAPI(
 )
 
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler) #converts the exception into an HTTP 429 response
 app.add_middleware(SlowAPIMiddleware)
 
 app.add_middleware(

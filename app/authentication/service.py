@@ -1,6 +1,10 @@
 from datetime import datetime, timezone
+import secrets
+from urllib.parse import urlencode
 
+import httpx
 from fastapi import HTTPException, Response, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,6 +18,9 @@ from app.authentication.utils import (
 )
 from app.authentication.schema import UserLogin, UserSignup
 from core.config import settings
+
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo"
 
 
 async def signup_user(data: UserSignup, db: AsyncSession):
@@ -165,3 +172,108 @@ async def logout_session(response: Response):
         samesite="lax",
     )
     return {"detail": "Logged out"}
+
+async def initiate_google_login(state: str):
+
+    try:
+        params = {
+            "client_id": settings.GOOGLE_CLIENT_ID,
+            "redirect_uri": settings.GOOGLE_REDIRECT_URI,
+            "response_type": "code",
+            "scope": "openid email profile",
+            "state": state
+        }
+
+        google_url = (
+            "https://accounts.google.com/o/oauth2/v2/auth?"
+            + urlencode(params)
+        )
+
+        response = RedirectResponse(
+                url=google_url,
+                status_code=302
+            )
+        
+        response.set_cookie(
+            key=settings.GOOGLE_STATE_COOKIE_NAME,
+            value=state,
+            httponly=True,
+            secure=settings.REFRESH_TOKEN_COOKIE_SECURE,
+            samesite="lax",
+            max_age=300
+        )
+
+        return response
+    except Exception as e:
+        raise HTTPException(status_code=500, detail="Failed to initiate Google login")
+
+
+async def google_login(code: str, db: AsyncSession, response: Response):
+    try:
+        token_data = {
+            "code": code,
+            "client_id": settings.GOOGLE_CLIENT_ID,
+            "client_secret": settings.GOOGLE_CLIENT_SECRET,
+            "redirect_uri": settings.GOOGLE_REDIRECT_URI,
+            "grant_type": "authorization_code",
+        }
+
+        async with httpx.AsyncClient() as client:
+            token_response = await client.post(GOOGLE_TOKEN_URL, data=token_data)
+            token_response.raise_for_status()
+            tokens = token_response.json()
+
+            access_token = tokens.get("access_token")
+            if not access_token:
+                raise HTTPException(status_code=400, detail="Failed to obtain access token from Google")
+
+            userinfo_response = await client.get(
+                GOOGLE_USERINFO_URL,
+                headers={"Authorization": f"Bearer {access_token}"}
+            )
+            userinfo_response.raise_for_status()
+            userinfo = userinfo_response.json()
+
+        email = userinfo.get("email")
+        if not email:
+            raise HTTPException(status_code=400, detail="Failed to obtain user info from Google")
+
+        result = await db.execute(select(User).where(User.email == str(email).lower()))
+        user = result.scalar_one_or_none()
+
+        if not user:
+            user = User(
+                email=str(email).lower(),
+                password_hash=hash_password(secrets.token_urlsafe(16)),
+                is_active=True
+            )
+            db.add(user)
+            await db.commit()
+            await db.refresh(user)
+
+        claims = {
+            "sub": str(user.id),
+            "email": user.email,
+            "role": user.role,
+        }
+
+        jwt_access_token = create_access_token(claims)
+        jwt_refresh_token = create_refresh_token(claims)
+
+        response.set_cookie(
+            key=settings.REFRESH_TOKEN_COOKIE_NAME,
+            value=jwt_refresh_token,
+            httponly=True,
+            secure=settings.REFRESH_TOKEN_COOKIE_SECURE,
+            samesite="lax",
+            max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
+            path="/",
+        )
+
+        return {"access_token": jwt_access_token, "token_type": "bearer"}
+
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(status_code=e.response.status_code, detail=f"Google API error: {e.response.text}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail="Failed to complete Google login")
+    

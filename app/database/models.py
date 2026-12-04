@@ -49,7 +49,7 @@ class User(Base):
     email = Column(String(255), unique=True, nullable=False, index=True)
     phone_number = Column(String(20), nullable=True)
     country_code = Column(String(5), nullable=True)
-    password_hash = Column(String(255), nullable=False)
+    password_hash = Column(String(255), nullable=True)  # null for OAuth-only accounts
     role = Column(String(20), nullable=False, default="user")
     is_active = Column(Boolean, nullable=False, default=True)
     is_verified = Column(Boolean, nullable=False, default=False, server_default=text("false"))
