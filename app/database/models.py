@@ -1,3 +1,5 @@
+import enum
+
 from sqlalchemy import (
     Boolean,
     Column,
@@ -12,10 +14,32 @@ from sqlalchemy import (
     CheckConstraint,
     Index,
     JSON,
+    Enum,
 )
 from sqlalchemy.orm import relationship
 
 from app.database.connection import Base
+
+
+def _enum_values(enum_cls):
+    # store the lowercase values ("pending_payment"), not the member names
+    return [member.value for member in enum_cls]
+
+
+class OrderStatus(str, enum.Enum):
+    PENDING_PAYMENT = "pending_payment"
+    CONFIRMED = "confirmed"
+    SHIPPED = "shipped"
+    DELIVERED = "delivered"
+    CANCELLED = "cancelled"
+    REFUNDED = "refunded"
+
+
+class PaymentStatus(str, enum.Enum):
+    CREATED = "created"
+    PAID = "paid"
+    FAILED = "failed"
+    REFUNDED = "refunded"
 
 
 class User(Base):
@@ -25,7 +49,7 @@ class User(Base):
     email = Column(String(255), unique=True, nullable=False, index=True)
     phone_number = Column(String(20), nullable=True)
     country_code = Column(String(5), nullable=True)
-    password_hash = Column(String(255), nullable=False)
+    password_hash = Column(String(255), nullable=True)  # null for OAuth-only accounts
     role = Column(String(20), nullable=False, default="user")
     is_active = Column(Boolean, nullable=False, default=True)
     is_verified = Column(Boolean, nullable=False, default=False, server_default=text("false"))
@@ -68,7 +92,8 @@ class Product(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(100), nullable=False)
-    price = Column(Float, nullable=False)
+    price = Column(Float, nullable=False)  # actual selling price (what the customer pays)
+    original_price = Column(Float, nullable=True)  # MRP shown struck-through; null = no discount
     stock = Column(Integer, default=0)
     category = Column(String(50), nullable=False,default="Uncategorized",index=True,)
     customisable = Column(Boolean, nullable=False, default=False)
@@ -153,7 +178,11 @@ class Order(Base):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     total_amount = Column(Float, nullable=False)
     currency = Column(String(3), nullable=False, default="INR", server_default="INR")
-    status = Column(String(20), nullable=False, default="pending_payment")
+    status = Column(
+        Enum(OrderStatus, name="order_status", values_callable=_enum_values),
+        nullable=False,
+        default=OrderStatus.PENDING_PAYMENT,
+    )
     shipping_address = Column(JSON, nullable=False)
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
     updated_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
@@ -189,7 +218,11 @@ class Payment(Base):
     gateway_payment_id = Column(String(100), nullable=True)
     amount = Column(Integer, nullable=False)  # smallest currency unit (paise)
     currency = Column(String(3), nullable=False, default="INR")
-    status = Column(String(20), nullable=False, default="created")
+    status = Column(
+        Enum(PaymentStatus, name="payment_status", values_callable=_enum_values),
+        nullable=False,
+        default=PaymentStatus.CREATED,
+    )
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
     updated_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
 

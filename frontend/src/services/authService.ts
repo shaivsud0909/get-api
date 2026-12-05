@@ -37,3 +37,11 @@ export function getStoredToken(): string | null {
 export function clearToken() {
   localStorage.removeItem(TOKEN_STORAGE_KEY);
 }
+
+export async function logout(): Promise<void> {
+  try {
+    await apiClient.post('/logout');
+  } finally {
+    clearToken();
+  }
+}
