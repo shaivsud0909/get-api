@@ -219,37 +219,35 @@ async def google_login(code: str, db: AsyncSession, response: Response):
         }
 
         async with httpx.AsyncClient() as client:
-            token_response = await client.post(GOOGLE_TOKEN_URL, data=token_data)
+            # Exchange the authorization code for an access token
+            token_response =await client.post(GOOGLE_TOKEN_URL, data=token_data)
             token_response.raise_for_status()
-            tokens = token_response.json()
+            access_token = token_response.json().get("access_token")
 
-            access_token = tokens.get("access_token")
-            if not access_token:
-                raise HTTPException(status_code=400, detail="Failed to obtain access token from Google")
+            #get the user info from google
+            UserInfo_response = await client.get(GOOGLE_USERINFO_URL,headers={"Authorization": f"Bearer {access_token}"})
+            UserInfo_response.raise_for_status()
+            user_info = UserInfo_response.json()
 
-            userinfo_response = await client.get(
-                GOOGLE_USERINFO_URL,
-                headers={"Authorization": f"Bearer {access_token}"}
-            )
-            userinfo_response.raise_for_status()
-            userinfo = userinfo_response.json()
-
-        email = userinfo.get("email")
+        email = user_info.get("email")
+        
         if not email:
-            raise HTTPException(status_code=400, detail="Failed to obtain user info from Google")
+            raise HTTPException(status_code=400, detail="Failed to retrieve user email from Google") 
 
-        result = await db.execute(select(User).where(User.email == str(email).lower()))
-        user = result.scalar_one_or_none()
+        result = await db.execute(select(User).where(User.email == email))
+        result=result.scalar_one_or_none()
 
-        if not user:
+        if not result:
             user = User(
-                email=str(email).lower(),
-                password_hash=hash_password(secrets.token_urlsafe(16)),
-                is_active=True
+                email=email,
+                is_verified=True,
+                role="user",
             )
             db.add(user)
             await db.commit()
             await db.refresh(user)
+        else:
+            user = result
 
         claims = {
             "sub": str(user.id),
@@ -258,11 +256,11 @@ async def google_login(code: str, db: AsyncSession, response: Response):
         }
 
         jwt_access_token = create_access_token(claims)
-        jwt_refresh_token = create_refresh_token(claims)
+        refresh_token = create_refresh_token(claims)
 
         response.set_cookie(
             key=settings.REFRESH_TOKEN_COOKIE_NAME,
-            value=jwt_refresh_token,
+            value=refresh_token,
             httponly=True,
             secure=settings.REFRESH_TOKEN_COOKIE_SECURE,
             samesite="lax",
@@ -270,10 +268,16 @@ async def google_login(code: str, db: AsyncSession, response: Response):
             path="/",
         )
 
-        return {"access_token": jwt_access_token, "token_type": "bearer"}
-
+        return {
+            "access_token": jwt_access_token,
+            "token_type": "bearer",
+        }
     except httpx.HTTPStatusError as e:
         raise HTTPException(status_code=e.response.status_code, detail=f"Google API error: {e.response.text}")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail="Failed to complete Google login")
-    
+
+
+
+
+
+
+        
